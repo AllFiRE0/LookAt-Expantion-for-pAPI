@@ -26,6 +26,7 @@ import org.bukkit.util.BoundingBox;
 import org.bukkit.util.Vector;
 
 import me.clip.placeholderapi.PlaceholderAPI;
+import me.clip.placeholderapi.expansion.Configurable;
 import me.clip.placeholderapi.expansion.PlaceholderExpansion;
 
 /**
@@ -54,7 +55,7 @@ import me.clip.placeholderapi.expansion.PlaceholderExpansion;
  *    кто реально запрашивает заполнители. Если никто рядом не двигался и зритель
  *    не повернулся, результат геометрии переиспользуется.
  */
-public class LookAtExpansion extends PlaceholderExpansion {
+public class LookAtExpansion extends PlaceholderExpansion implements Configurable {
 
     // ------------------------------------------------------------------ константы
 
@@ -207,7 +208,61 @@ public class LookAtExpansion extends PlaceholderExpansion {
         settings = loadSettings();
     }
 
-    /** Дописывает в config.yml PlaceholderAPI недостающие ключи (существующие значения не трогает). */
+    /**
+     * Штатный механизм PlaceholderAPI: эти значения PAPI сама записывает в свой config.yml
+     * (секция expansions.lookat) ещё до регистрации расширения, если ключей там нет.
+     */
+    @Override
+    public Map<String, Object> getDefaults() {
+        Map<String, Object> d = new LinkedHashMap<>();
+        d.put("max-distance", DEF_MAX_DISTANCE);
+        d.put("view-angle.horizontal", DEF_ANGLE_HORIZONTAL);
+        d.put("view-angle.vertical", DEF_ANGLE_VERTICAL);
+        d.put("hitbox-expand", DEF_HITBOX_EXPAND);
+        d.put("hitbox-expand-max", DEF_HITBOX_EXPAND_MAX);
+        d.put("delay-ticks", DEF_DELAY_TICKS);
+        d.put("delay-max-ticks", DEF_DELAY_MAX_TICKS);
+        for (Map.Entry<String, Integer> e : DEF_TICKS.entrySet()) {
+            d.put("update-ticks." + e.getKey(), e.getValue());
+        }
+        return d;
+    }
+
+    /** Комментарии к ключам (PAPI через getDefaults() их записать не умеет, дописываем сами). */
+    private static final Map<String, String[]> COMMENTS = new LinkedHashMap<>();
+    static {
+        COMMENTS.put("max-distance", new String[]{
+                "Максимальная дальность, на которой ищется игрок (в блоках)."});
+        COMMENTS.put("view-angle.horizontal", new String[]{
+                "Допустимое отклонение прицела от цели в градусах.",
+                "horizontal - влево/вправо, vertical - вверх/вниз.",
+                "Угол в 0 отключает допуск по углу: остаётся только наведение на хитбокс."});
+        COMMENTS.put("hitbox-expand", new String[]{
+                "На сколько блоков расширять хитбокс цели при наведении (во все стороны).",
+                "Это не зависит от расстояния, поэтому и вблизи, и вдали целиться удобно.",
+                "Зритель может задать своё значение правом lookat.expand.<блоки>, например lookat.expand.0.5.",
+                "0 - не расширять."});
+        COMMENTS.put("hitbox-expand-max", new String[]{
+                "Верхний предел расширения хитбокса, даже если право даёт больше."});
+        COMMENTS.put("delay-ticks", new String[]{
+                "Сколько тиков профиль остаётся, когда игрок перестал смотреть на цель или она убежала.",
+                "Зритель может задать своё значение правом lookat.delay.<тики>, например lookat.delay.40.",
+                "Если у зрителя несколько таких прав, берётся наибольшее.",
+                "Задержка не действует, если цель стала невидимой, ушла в ваниш, в наблюдатели",
+                "или запретила показ правом lookat.enabled - тогда профиль пропадает сразу."});
+        COMMENTS.put("delay-max-ticks", new String[]{
+                "Верхний предел задержки, даже если право даёт больше."});
+        COMMENTS.put("update-ticks.has", new String[]{
+                "Как часто (в тиках, 20 тиков = 1 сек) пересчитывается каждый заполнитель.",
+                "Чем больше число, тем меньше нагрузка, но тем дольше данные \"запаздывают\".",
+                "Минимум 1. Запросы из асинхронных плагинов (TAB) никогда не блокируют сервер.",
+                "has - дешёвый yes/no (есть ли цель), удобен в display-condition."});
+    }
+
+    /**
+     * Дописывает в config.yml PlaceholderAPI недостающие ключи и комментарии
+     * (существующие значения не трогает).
+     */
     private void writeDefaults() {
         Plugin papi = papi();
         if (papi == null) return;
@@ -216,46 +271,16 @@ public class LookAtExpansion extends PlaceholderExpansion {
         boolean changed = false;
         String b = CONFIG_ROOT + ".";
 
-        changed |= addDefault(cfg, b + "max-distance", DEF_MAX_DISTANCE,
-                "Максимальная дальность, на которой ищется игрок (в блоках).");
-        changed |= addDefault(cfg, b + "view-angle.horizontal", DEF_ANGLE_HORIZONTAL,
-                "Допустимое отклонение прицела от цели в градусах.",
-                "horizontal - влево/вправо, vertical - вверх/вниз.",
-                "Угол в 0 отключает допуск по углу: остаётся только наведение на хитбокс.");
-        changed |= addDefault(cfg, b + "view-angle.vertical", DEF_ANGLE_VERTICAL);
-        changed |= addDefault(cfg, b + "hitbox-expand", DEF_HITBOX_EXPAND,
-                "На сколько блоков расширять хитбокс цели при наведении (во все стороны).",
-                "Это не зависит от расстояния, поэтому и вблизи, и вдали целиться удобно.",
-                "Зритель может задать своё значение правом lookat.expand.<блоки>, например lookat.expand.0.5.",
-                "0 - не расширять.");
-        changed |= addDefault(cfg, b + "hitbox-expand-max", DEF_HITBOX_EXPAND_MAX,
-                "Верхний предел расширения хитбокса, даже если право даёт больше.");
-        changed |= addDefault(cfg, b + "delay-ticks", DEF_DELAY_TICKS,
-                "Сколько тиков профиль остаётся, когда игрок перестал смотреть на цель или она убежала.",
-                "Зритель может задать своё значение правом lookat.delay.<тики>, например lookat.delay.40.",
-                "Если у зрителя несколько таких прав, берётся наибольшее.",
-                "Задержка не действует, если цель стала невидимой, ушла в ваниш, в наблюдатели",
-                "или запретила показ правом lookat.enabled - тогда профиль пропадает сразу.");
-        changed |= addDefault(cfg, b + "delay-max-ticks", DEF_DELAY_MAX_TICKS,
-                "Верхний предел задержки, даже если право даёт больше.");
-
-        boolean ticksAdded = false;
-        for (Map.Entry<String, Integer> e : DEF_TICKS.entrySet()) {
-            String[] comment = !ticksAdded
-                    ? new String[]{
-                        "Как часто (в тиках, 20 тиков = 1 сек) пересчитывается каждый заполнитель.",
-                        "Чем больше число, тем меньше нагрузка, но тем дольше данные \"запаздывают\".",
-                        "Минимум 1. Запросы из асинхронных плагинов (TAB) никогда не блокируют сервер.",
-                        "has - дешёвый yes/no (есть ли цель), удобен в display-condition."}
-                    : new String[0];
-            boolean added = addDefault(cfg, b + "update-ticks." + e.getKey(), e.getValue(), comment);
-            if (added) ticksAdded = true;
-            changed |= added;
+        for (Map.Entry<String, Object> e : getDefaults().entrySet()) {
+            changed |= addDefault(cfg, b + e.getKey(), e.getValue(), COMMENTS.get(e.getKey()));
         }
 
         if (!cfg.contains(b + "parse-overrides")) {
             cfg.set(b + "parse-overrides.statistic_hours_played", 200);
             cfg.set(b + "parse-overrides.auraskills_power", 100);
+            changed = true;
+        }
+        if (!hasComments(cfg, b + "parse-overrides")) {
             setComments(cfg, b + "parse-overrides",
                     "Свой интервал (в тиках) для конкретных заполнителей в %lookat_parse_<имя>%.",
                     "Имя пишется так же, как после parse_, без процентов.",
@@ -269,11 +294,27 @@ public class LookAtExpansion extends PlaceholderExpansion {
         }
     }
 
-    private boolean addDefault(FileConfiguration cfg, String path, Object value, String... comments) {
-        if (cfg.contains(path)) return false;
-        cfg.set(path, value);
-        if (comments.length > 0) setComments(cfg, path, comments);
-        return true;
+    /** Добавляет ключ, если его нет, и комментарий, если у ключа ещё нет комментариев. */
+    private boolean addDefault(FileConfiguration cfg, String path, Object value, String[] comments) {
+        boolean changed = false;
+        if (!cfg.contains(path)) {
+            cfg.set(path, value);
+            changed = true;
+        }
+        if (comments != null && comments.length > 0 && !hasComments(cfg, path)) {
+            setComments(cfg, path, comments);
+            changed = true;
+        }
+        return changed;
+    }
+
+    private boolean hasComments(FileConfiguration cfg, String path) {
+        try {
+            List<String> c = cfg.getComments(path);
+            return c != null && !c.isEmpty();
+        } catch (Throwable t) {
+            return true; // API без комментариев - не трогаем
+        }
     }
 
     private void setComments(FileConfiguration cfg, String path, String... comments) {
